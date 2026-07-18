@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "express",
+  "installCommand": "npm ci --include=dev",
+  "buildCommand": "npm run build:vercel",
+  "devCommand": "npm run dev",
+  "fluid": true,
+  "regions": ["iad1"],
+  "functions": {
+    "src/index.ts": {
+      "maxDuration": 60
+    }
+  }
+}

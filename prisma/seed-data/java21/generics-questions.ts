@@ -1,0 +1,770 @@
+import { defineQuestion } from "./builders.ts";
+import type {
+  JavaVerification,
+  QuestionSpec,
+  SeedQuestion,
+} from "./types.ts";
+
+interface VerifiedQuestionSpec
+  extends Omit<QuestionSpec, "code" | "verification"> {
+  source: string;
+  fileName?: string;
+  verification: Omit<JavaVerification, "files">;
+}
+
+function defineVerifiedQuestion(spec: VerifiedQuestionSpec): SeedQuestion {
+  const {
+    source,
+    fileName = "Main.java",
+    verification,
+    ...questionSpec
+  } = spec;
+
+  return defineQuestion({
+    ...questionSpec,
+    code: { source, fileName },
+    verification: {
+      ...verification,
+      files: { [fileName]: source },
+    },
+  });
+}
+
+export const genericsQuestions: SeedQuestion[] = [
+  defineVerifiedQuestion({
+    sequence: 36,
+    topic: "generics",
+    slug: "wildcard-capture-swap-helper",
+    difficulty: 5,
+    tags: ["capture-conversion", "wildcards", "list", "type-inference"],
+    prompt: "What is the result of compiling and running this program?",
+    source: String.raw`import java.util.ArrayList;
+import java.util.List;
+
+class Main {
+    static void swapFirstTwo(List<?> values) {
+        swap(values, 0, 1);
+    }
+
+    private static <T> void swap(List<T> values, int first, int second) {
+        T saved = values.get(first);
+        values.set(first, values.get(second));
+        values.set(second, saved);
+    }
+
+    public static void main(String[] args) {
+        var words = new ArrayList<>(List.of("alpha", "beta"));
+        swapFirstTwo(words);
+        System.out.println(words);
+    }
+}`,
+    options: [
+      {
+        text: "It prints `[beta, alpha]`.",
+        correct: true,
+        rationale:
+          "The helper method captures the wildcard as one type variable, so both reads and writes operate on the same unknown element type.",
+      },
+      {
+        text: "It prints `[alpha, beta]` because a `List<?>` is read-only.",
+        rationale:
+          "A wildcard list is not intrinsically immutable; the restriction is on type-safe writes through that particular wildcard-typed reference.",
+      },
+      {
+        text: "Compilation fails at the call to `swap(values, 0, 1)`.",
+        rationale:
+          "Generic method invocation performs capture conversion, allowing `T` to represent the single captured element type of `values`.",
+      },
+      {
+        text: "Compilation succeeds, but the first call to `set()` throws `ClassCastException`.",
+        rationale:
+          "No unchecked conversion occurs: the value read and the value written have the same captured type, so there is no runtime cast failure.",
+      },
+      {
+        text: "Compilation fails because a private generic method cannot capture a public method's wildcard.",
+        rationale:
+          "Access level has no relationship to wildcard capture; the helper may be private, package-private, protected, or public.",
+      },
+    ],
+    explanation:
+      "Each `List<?>` expression has an unknown but definite element type. Invoking the generic helper captures that type as `T`, after which a value obtained as `T` may safely be written back. Writing `values.set(0, values.get(1))` directly is rejected because separate capture conversions can prevent javac from proving that the argument has the receiver invocation's captured type.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "[beta, alpha]",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 37,
+    topic: "generics",
+    slug: "independent-wildcard-captures",
+    difficulty: 5,
+    tags: ["capture-conversion", "wildcards", "generic-methods", "compilation"],
+    prompt: "Why does this program fail to compile?",
+    source: String.raw`import java.util.List;
+
+class Main {
+    static boolean sameFirst(List<?> left, List<?> right) {
+        return same(left, right);
+    }
+
+    private static <T> boolean same(List<T> left, List<T> right) {
+        return left.get(0).equals(right.get(0));
+    }
+
+    public static void main(String[] args) {
+        System.out.println(sameFirst(List.of("x"), List.of("x")));
+    }
+}`,
+    options: [
+      {
+        text: "The two `List<?>` parameters produce independent captures that cannot both satisfy the single `T` required by `same()`.",
+        correct: true,
+        rationale:
+          "Even when callers pass two lists with the same apparent element type, each wildcard occurrence denotes its own potentially different unknown type.",
+      },
+      {
+        text: "`equals()` cannot be invoked on a value read from `List<?>`.",
+        rationale:
+          "Reading from `List<?>` produces a value usable as `Object`, and `equals(Object)` is therefore always an accessible method.",
+      },
+      {
+        text: "Type erasure removes `T` before overload resolution, so javac cannot locate `same()`.",
+        rationale:
+          "Generic type checking and overload resolution happen at compile time before erasure affects the generated bytecode representation.",
+      },
+      {
+        text: "The diamond inference used by `List.of()` creates raw lists that cannot be passed to a generic method.",
+        rationale:
+          "`List.of(" + '"x"' + ")` is inferred as `List<String>`; it neither uses the diamond operator nor produces a raw collection.",
+      },
+      {
+        text: "The call is recursive because `sameFirst()` and `same()` have compatible erased signatures.",
+        rationale:
+          "The methods have different names and signatures, and their erasures do not create recursion or a name-clash problem.",
+      },
+    ],
+    explanation:
+      "Capture conversion treats `left` as `List<CAP#1>` and `right` as `List<CAP#2>`. The helper requires both arguments to be `List<T>`, but no constraint states that CAP#1 and CAP#2 are the same type. Declaring `sameFirst` itself as `<T> boolean sameFirst(List<T>, List<T>)`, or comparing the two values as `Object`, resolves the issue for different reasons.",
+    verification: { outcome: "COMPILE_ERROR" },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 38,
+    topic: "generics",
+    slug: "pecs-target-type-inference",
+    difficulty: 5,
+    tags: ["pecs", "wildcards", "target-typing", "generic-methods"],
+    prompt: "Which two statements are true? Select two.",
+    source: String.raw`import java.util.ArrayList;
+import java.util.List;
+
+class Main {
+    static <T> T moveFirst(List<? extends T> source,
+                           List<? super T> destination) {
+        T value = source.get(0);
+        destination.add(value);
+        return value;
+    }
+
+    public static void main(String[] args) {
+        var integers = List.of(3, 4);
+        var numbers = new ArrayList<Number>(List.of(1.5));
+        Number result = moveFirst(integers, numbers);
+        System.out.println(result + ":" + numbers);
+    }
+}`,
+    options: [
+      {
+        text: "The program prints `3:[1.5, 3]`.",
+        correct: true,
+        rationale:
+          "The first integer is safely read through the producer bound, appended through the consumer bound, and returned as a `Number`.",
+      },
+      {
+        text: "Adding `source.add(value)` inside `moveFirst()` would compile.",
+        rationale:
+          "The exact subtype represented by `? extends T` is unknown, so a non-null `T` cannot safely be inserted into `source`.",
+      },
+      {
+        text: "Adding `Number first = destination.get(0)` inside `moveFirst()` would compile.",
+        rationale:
+          "A `? super T` consumer might actually be a `List<Object>`; values read from it are only guaranteed to have type `Object`.",
+      },
+      {
+        text: "Replacing `numbers` with an `ArrayList<Object>` would still allow the invocation to compile.",
+        correct: true,
+        rationale:
+          "`Object` is a valid supertype consumer for the inferred `Integer`, and assigning the returned `Integer` to `Number` remains valid.",
+      },
+      {
+        text: "The invocation requires an explicit type witness such as `Main.<Number>moveFirst(...)`.",
+        rationale:
+          "Argument constraints plus the `Number` assignment target provide enough information for javac to infer a valid type argument.",
+      },
+    ],
+    explanation:
+      "The source is a producer, so `? extends T` permits reads as `T`; the destination is a consumer, so `? super T` permits writes of `T`. The argument constraints give `Integer <: T <: Number`, and inference resolves the proper lower bound to `T = Integer`. An explicit `<Number>` witness would also be legal, but it is not javac's inferred result here.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "3:[1.5, 3]",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 39,
+    topic: "generics",
+    slug: "recursive-super-comparable-bound",
+    difficulty: 5,
+    tags: ["recursive-bounds", "comparable", "wildcards", "type-inference"],
+    prompt: "What is the result of compiling and running this program?",
+    source: String.raw`import java.util.List;
+
+class Main {
+    static <T extends Comparable<? super T>> T maximum(
+            List<? extends T> values) {
+        T result = values.get(0);
+        for (T value : values)
+            if (value.compareTo(result) > 0) result = value;
+        return result;
+    }
+
+    static final class Version implements Comparable<Object> {
+        private final int number;
+        Version(int number) { this.number = number; }
+        public int compareTo(Object other) {
+            return Integer.compare(number, ((Version) other).number);
+        }
+        public String toString() { return "v" + number; }
+    }
+
+    public static void main(String[] args) {
+        System.out.println(maximum(List.of(new Version(8), new Version(21))));
+    }
+}`,
+    options: [
+      {
+        text: "It prints `v21`.",
+        correct: true,
+        rationale:
+          "`Comparable<Object>` matches `Comparable<? super Version>` because `Object` is a supertype of `Version`, so the bound is satisfied.",
+      },
+      {
+        text: "Compilation fails because `Version` must implement `Comparable<Version>` exactly.",
+        rationale:
+          "The lower-bounded wildcard deliberately accepts comparison contracts declared for `T` itself or any of its supertypes.",
+      },
+      {
+        text: "Compilation fails because `List.of(...)` cannot satisfy `List<? extends T>`.",
+        rationale:
+          "An inferred `List<Version>` is a valid producer for `List<? extends Version>`, so the list argument is type-safe.",
+      },
+      {
+        text: "It compiles but throws `ClassCastException` on the first comparison.",
+        rationale:
+          "Every compared object originates from the same `List<Version>`, so the cast performed by `compareTo(Object)` succeeds here.",
+      },
+      {
+        text: "It prints `v8` because `? super T` reverses the comparison order.",
+        rationale:
+          "The wildcard changes accepted type arguments, not the semantics or sign of the `compareTo()` implementation.",
+      },
+    ],
+    explanation:
+      "The recursive bound requires a `T` that can compare itself through a comparator of `T` or a supertype of `T`. `Version implements Comparable<Object>` therefore qualifies: `Object` is `? super Version`. This flexible form is the same reason generic algorithms can support inherited comparison contracts instead of demanding exactly `Comparable<T>`.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "v21",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 40,
+    topic: "generics",
+    slug: "intersection-recursive-bound-record",
+    difficulty: 4,
+    tags: ["intersection-types", "recursive-bounds", "records", "inference"],
+    prompt: "What is the result of compiling and running this program?",
+    source: String.raw`interface Named {
+    String name();
+}
+
+record Candidate(String name, int score)
+        implements Named, Comparable<Candidate> {
+    public int compareTo(Candidate other) {
+        return Integer.compare(score, other.score);
+    }
+}
+
+class Main {
+    static <T extends Named & Comparable<? super T>> T better(T a, T b) {
+        return a.compareTo(b) >= 0 ? a : b;
+    }
+
+    public static void main(String[] args) {
+        var selected = better(
+                new Candidate("Ada", 90),
+                new Candidate("Lin", 85));
+        System.out.println(selected.name());
+    }
+}`,
+    options: [
+      {
+        text: "It prints `Ada`.",
+        correct: true,
+        rationale:
+          "`Candidate` satisfies both interface bounds, inference chooses `Candidate`, and its score comparison selects the first record.",
+      },
+      {
+        text: "Compilation fails because a type variable may have only one bound.",
+        rationale:
+          "A type parameter may declare an intersection of one class bound followed by interfaces, or multiple interface bounds as shown.",
+      },
+      {
+        text: "Compilation fails because records cannot explicitly implement `Comparable`.",
+        rationale:
+          "Records are final classes but may implement interfaces and provide ordinary instance methods such as `compareTo()`.",
+      },
+      {
+        text: "It prints `Lin` because the rightmost interface in an intersection has priority.",
+        rationale:
+          "Intersection bounds impose simultaneous requirements; their textual order does not alter the comparison result at runtime.",
+      },
+      {
+        text: "It throws `ClassCastException` when `better()` invokes `compareTo()`.",
+        rationale:
+          "The inferred type and declared comparison parameter are both `Candidate`, so the invocation requires no unsafe runtime cast.",
+      },
+    ],
+    explanation:
+      "The bound says that `T` must expose `name()` and must be comparable to `T` or a supertype of `T`. `Candidate` meets both constraints, and the inferred return type remains `Candidate`, which is why `var selected` exposes the record's methods. Intersection bounds restrict one type variable; they do not create competing runtime dispatch priorities.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "Ada",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 41,
+    topic: "generics",
+    slug: "method-reference-consumer-function-ambiguity",
+    difficulty: 5,
+    tags: ["method-references", "overload-resolution", "lambdas", "functional-interfaces"],
+    prompt: "What happens when this program is compiled?",
+    source: String.raw`import java.util.function.Consumer;
+import java.util.function.Function;
+
+class Main {
+    static void route(Consumer<Long> sink) {
+        System.out.println("consumer");
+    }
+
+    static void route(Function<Number, Number> mapper) {
+        System.out.println("function");
+    }
+
+    static Integer normalize(Number value) {
+        return value.intValue();
+    }
+
+    public static void main(String[] args) {
+        route(Main::normalize);
+    }
+}`,
+    options: [
+      {
+        text: "Compilation fails because the call to `route()` is ambiguous.",
+        correct: true,
+        rationale:
+          "The reference can consume a `Long` while discarding its result, and it can also map a `Number` to a covariant `Integer` result.",
+      },
+      {
+        text: "It prints `consumer` because a method reference returning a value always prefers a void-compatible target.",
+        rationale:
+          "A value-returning invocation may be adapted to a consumer, but that applicability rule does not make `Consumer<Long>` more specific here.",
+      },
+      {
+        text: "It prints `function` because returning `Integer` makes `Function<Number, Number>` the only applicable target.",
+        rationale:
+          "A void-compatible method reference may discard the returned `Integer`, so the consumer overload remains applicable as well.",
+      },
+      {
+        text: "Compilation fails because `Integer` is invariant and cannot be returned where `Number` is required.",
+        rationale:
+          "Method return compatibility is covariant: an `Integer` result can satisfy the `Number` result required by `Function`.",
+      },
+      {
+        text: "Compilation fails because `Long` cannot be passed to a method whose parameter type is `Number`.",
+        rationale:
+          "`Long` extends `Number`, so adapting the consumer's input to `normalize(Number)` is a valid widening reference conversion.",
+      },
+    ],
+    explanation:
+      "`Main::normalize` is compatible with both target types. For `Consumer<Long>`, a `Long` may be passed as `Number` and the returned `Integer` is discarded. For `Function<Number, Number>`, the parameter matches and `Integer` widens to `Number`. Because the unrelated functional interfaces provide no uniquely most-specific overload, javac reports ambiguity.",
+    verification: { outcome: "COMPILE_ERROR" },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 42,
+    topic: "generics",
+    slug: "least-upper-bound-intersection-inference",
+    difficulty: 5,
+    tags: ["intersection-types", "least-upper-bound", "var", "generic-methods"],
+    prompt: "What is the result of compiling and running this program?",
+    source: String.raw`class Main {
+    static <T> T choose(T first, T second) {
+        return first;
+    }
+
+    public static void main(String[] args) {
+        var text = choose("ab", new StringBuilder("wxyz"));
+        System.out.println(text.length() + ":" + text.getClass().getSimpleName());
+    }
+}`,
+    options: [
+      {
+        text: "It prints `2:String`.",
+        correct: true,
+        rationale:
+          "Inference finds a least upper bound that includes `CharSequence`, while the method returns the first object's actual `String` instance.",
+      },
+      {
+        text: "Compilation fails because the two arguments do not have the same concrete class.",
+        rationale:
+          "A generic type argument may be a common supertype or inferred intersection; it does not have to equal both concrete argument classes.",
+      },
+      {
+        text: "Compilation fails because the inferred type is `Object`, which has no `length()` method.",
+        rationale:
+          "The least upper bound retains relevant common supertypes such as `CharSequence`, rather than always collapsing immediately to `Object`.",
+      },
+      {
+        text: "It prints `4:StringBuilder` because inference chooses the mutable argument.",
+        rationale:
+          "Inference selects a compile-time type, not which argument is returned; the implementation unconditionally returns `first`.",
+      },
+      {
+        text: "It throws `ClassCastException` when assigning the result to `var`.",
+        rationale:
+          "`var` adopts the inferred compile-time type without inserting a cast to either concrete argument class, so assignment is safe.",
+      },
+    ],
+    explanation:
+      "The inference variable `T` must be a supertype of both text classes. Their least upper bound is represented using common supertypes, including `CharSequence`, so `length()` is available on the inferred local-variable type. The generic method still returns its first argument, and type inference never changes that runtime control flow.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "2:String",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 43,
+    topic: "generics",
+    slug: "generic-constructor-reference-capacity",
+    difficulty: 4,
+    tags: ["constructor-references", "target-typing", "arraylist", "functional-interfaces"],
+    prompt: "What is the result of compiling and running this program?",
+    source: String.raw`import java.util.ArrayList;
+import java.util.List;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
+
+class Main {
+    public static void main(String[] args) {
+        Supplier<List<String>> empty = ArrayList<String>::new;
+        IntFunction<List<String>> sized = ArrayList<String>::new;
+
+        List<String> a = empty.get();
+        List<String> b = sized.apply(4);
+        System.out.println(a.size() + ":" + b.size());
+    }
+}`,
+    options: [
+      {
+        text: "It prints `0:0`.",
+        correct: true,
+        rationale:
+          "Target typing selects the no-argument and initial-capacity constructors, and capacity does not create list elements.",
+      },
+      {
+        text: "It prints `0:4`.",
+        rationale:
+          "The integer passed to `ArrayList(int)` reserves internal capacity; it does not append four null elements or change `size()`.",
+      },
+      {
+        text: "Compilation fails because a constructor reference cannot include explicit type arguments on its class name.",
+        rationale:
+          "`ArrayList<String>::new` is valid syntax, and its overloaded constructors are selected from the functional interface's descriptor.",
+      },
+      {
+        text: "Compilation fails because `IntFunction` must produce an `ArrayList<String>` exactly, not a `List<String>`.",
+        rationale:
+          "The constructed `ArrayList<String>` is assignment-compatible with the declared `List<String>` functional result type.",
+      },
+      {
+        text: "It throws `IllegalArgumentException` because an initial capacity of four is nonzero.",
+        rationale:
+          "Nonnegative capacities are accepted; only a negative capacity would cause `ArrayList` to reject the constructor argument.",
+      },
+    ],
+    explanation:
+      "A constructor reference is an inexact expression whose target functional interface determines which constructor signature is needed. `Supplier` selects `ArrayList()`, while `IntFunction` selects `ArrayList(int)`. The integer is an allocation hint for backing storage, not an element count, so both newly created lists have size zero.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "0:0",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 44,
+    topic: "generics",
+    slug: "safevarargs-heap-pollution-runtime",
+    difficulty: 5,
+    tags: ["heap-pollution", "safevarargs", "varargs", "type-erasure"],
+    prompt: "What happens when this program is compiled and run?",
+    source: String.raw`import java.util.List;
+
+class Main {
+    @SafeVarargs
+    static void pollute(List<String>... lists) {
+        Object[] array = lists;
+        array[0] = List.of(42);
+        String value = lists[0].get(0);
+        System.out.println(value);
+    }
+
+    public static void main(String[] args) {
+        try {
+            pollute(List.of("safe"));
+        } catch (ClassCastException ex) {
+            System.out.println(ex.getClass().getSimpleName());
+        }
+    }
+}`,
+    options: [
+      {
+        text: "It compiles; `pollute()` throws `ClassCastException`, which is caught, so the program prints `ClassCastException`.",
+        correct: true,
+        rationale:
+          "The erased runtime `List[]` array can be aliased as `Object[]`, allowing a `List<Integer>` to pollute it before the generated cast.",
+      },
+      {
+        text: "It prints `42` because type erasure changes the local variable's type from `String` to `Object`.",
+        rationale:
+          "The compiler inserts a cast to preserve the declared `String` semantics, and that cast rejects the stored `Integer`.",
+      },
+      {
+        text: "Compilation fails because `@SafeVarargs` performs a static proof and detects the unsafe assignment.",
+        rationale:
+          "The annotation suppresses selected warnings and asserts a programmer contract; javac does not use it to prove the method body safe.",
+      },
+      {
+        text: "The assignment to `array[0]` immediately throws `ArrayStoreException`.",
+        rationale:
+          "At runtime the array component is the reifiable raw `List` type, so a `List<Integer>` passes the array store check.",
+      },
+      {
+        text: "Compilation fails because `@SafeVarargs` is allowed only on constructors.",
+        rationale:
+          "The annotation is permitted on static, final, and private instance methods as well as constructors when overriding cannot expose it unsafely.",
+      },
+    ],
+    explanation:
+      "The runtime array is effectively a `List[]`, so assigning `List.of(42)` through its `Object[]` alias succeeds. The generic promise is then violated, and retrieving the element for a `String` variable triggers the compiler-inserted cast and a `ClassCastException`. `@SafeVarargs` suppresses warnings; it does not make an unsafe body safe.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "ClassCastException",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 45,
+    topic: "generics",
+    slug: "checked-list-view-raw-write",
+    difficulty: 4,
+    tags: ["checked-collections", "raw-types", "views", "runtime-type-safety"],
+    prompt: "What is the result of compiling and running this program?",
+    source: String.raw`import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+class Main {
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public static void main(String[] args) {
+        List<Integer> backing = new ArrayList<>();
+        List<Integer> checked = Collections.checkedList(backing, Integer.class);
+        List raw = checked;
+
+        String result;
+        try {
+            raw.add("not an integer");
+            result = "added";
+        } catch (ClassCastException ex) {
+            result = ex.getClass().getSimpleName();
+        }
+        System.out.println(result + ":" + backing);
+    }
+}`,
+    options: [
+      {
+        text: "It prints `ClassCastException:[]`.",
+        correct: true,
+        rationale:
+          "The checked view validates the raw write before delegating it, so the invalid string never reaches the shared backing list.",
+      },
+      {
+        text: "It prints `added:[not an integer]` because raw types disable all runtime checks.",
+        rationale:
+          "A raw reference bypasses compile-time generic checks, but the checked wrapper deliberately restores a runtime element-type check.",
+      },
+      {
+        text: "It prints `ClassCastException:[not an integer]`.",
+        rationale:
+          "The wrapper checks before mutating its backing collection, so a rejected element is not inserted and then rolled back later.",
+      },
+      {
+        text: "Compilation fails at `List raw = checked` because generic collections cannot be assigned to raw variables.",
+        rationale:
+          "Assignment to a raw type is legal for backward compatibility, although using raw collections generally produces safety warnings.",
+      },
+      {
+        text: "It throws `UnsupportedOperationException` because `checkedList()` returns an immutable copy.",
+        rationale:
+          "`checkedList()` returns a type-checking view over the original modifiable list, not an immutable snapshot or unmodifiable wrapper.",
+      },
+    ],
+    explanation:
+      "`Collections.checkedList` creates a live view that tests every inserted element against the supplied `Class` token. The raw alias removes static generic protection but cannot bypass the wrapper's runtime guard. Because validation happens before delegation, the `ClassCastException` is caught and the backing `ArrayList` remains empty.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "ClassCastException:[]",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 46,
+    topic: "generics",
+    slug: "sequenced-list-reversed-live-view",
+    difficulty: 5,
+    tags: ["sequenced-collections", "reversed", "list", "live-views"],
+    prompt: "What is the result of compiling and running this Java 21 program?",
+    source: String.raw`import java.util.ArrayList;
+import java.util.List;
+
+class Main {
+    public static void main(String[] args) {
+        var base = new ArrayList<>(List.of("a", "b", "c"));
+        var reversed = base.reversed();
+
+        reversed.addFirst("z");
+        base.removeFirst();
+
+        System.out.println(base + "|" + reversed);
+    }
+}`,
+    options: [
+      {
+        text: "It prints `[b, c, z]|[z, c, b]`.",
+        correct: true,
+        rationale:
+          "The reversed list is a live opposite-order view: its first is the base's last, and later base mutations remain visible through it.",
+      },
+      {
+        text: "It prints `[b, c]|[z, c, b, a]` because `reversed()` creates an independent copy.",
+        rationale:
+          "`List.reversed()` specifies a reverse-ordered view, not a snapshot, so both references observe mutations to one backing list.",
+      },
+      {
+        text: "It prints `[z, b, c]|[c, b, z]` because `addFirst()` always inserts at index zero of the base list.",
+        rationale:
+          "Index zero of the reversed view corresponds to the end of the base list, so `z` is appended to the base encounter order.",
+      },
+      {
+        text: "It throws `UnsupportedOperationException` at `reversed.addFirst(" + '"z"' + ")`.",
+        rationale:
+          "The backing `ArrayList` is modifiable, and its reversed view supports mutations that the backing implementation supports.",
+      },
+      {
+        text: "Compilation fails because `removeFirst()` exists on `Deque`, not on `ArrayList`.",
+        rationale:
+          "In Java 21, `List` and `ArrayList` participate in `SequencedCollection`, which supplies first/last access and mutation methods.",
+      },
+    ],
+    explanation:
+      "Java 21's `reversed()` returns a live view with inverted encounter order. Adding first through that view adds last in `base`, producing `[a, b, c, z]`; removing first through `base` then removes `a`. Both references still share storage, leaving base order `[b, c, z]` and reversed order `[z, c, b]`.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "[b, c, z]|[z, c, b]",
+    },
+  }),
+
+  defineVerifiedQuestion({
+    sequence: 47,
+    topic: "generics",
+    slug: "sequenced-map-reversed-entry-removal",
+    difficulty: 5,
+    tags: ["sequenced-map", "linkedhashmap", "reversed", "live-views"],
+    prompt: "What is the result of compiling and running this Java 21 program?",
+    source: String.raw`import java.util.LinkedHashMap;
+
+class Main {
+    public static void main(String[] args) {
+        var map = new LinkedHashMap<String, Integer>();
+        map.put("a", 1);
+        map.put("b", 2);
+        map.put("c", 3);
+
+        map.putFirst("b", 20);
+        var reversed = map.reversed();
+        reversed.pollFirstEntry();
+
+        System.out.println(map.sequencedKeySet()
+                + "|" + reversed.sequencedKeySet());
+    }
+}`,
+    options: [
+      {
+        text: "It prints `[b, a]|[a, b]`.",
+        correct: true,
+        rationale:
+          "`putFirst` relocates the existing `b`, and polling first from the reversed view removes the last base entry, which is `c`.",
+      },
+      {
+        text: "It prints `[a, b]|[b, a]` because replacing an existing key never changes encounter order.",
+        rationale:
+          "Although ordinary `put` preserves an existing key's position, `putFirst` explicitly relocates that mapping to the first position.",
+      },
+      {
+        text: "It prints `[a, c]|[c, a]` because `pollFirstEntry()` removes `b` from both map views.",
+        rationale:
+          "The first entry of the reversed view corresponds to the last entry of the base map, which is `c` after relocation.",
+      },
+      {
+        text: "It throws `UnsupportedOperationException` because a reversed map is always unmodifiable.",
+        rationale:
+          "The reversed map is a live view whose supported mutations delegate with inverted encounter-order semantics to the modifiable backing map.",
+      },
+      {
+        text: "Compilation fails because `LinkedHashMap` does not implement `SequencedMap` directly.",
+        rationale:
+          "Java 21 retrofits `LinkedHashMap` with sequenced-map operations, including `putFirst`, `reversed`, and sequenced key views.",
+      },
+    ],
+    explanation:
+      "The initial order is `a, b, c`. `putFirst(" + '"b"' + ", 20)` both updates and relocates `b`, yielding `b, a, c`. The reversed view encounters `c, a, b`, so polling its first entry removes `c` from the shared backing map. The surviving orders are therefore `b, a` from the base and `a, b` from its reversed view.",
+    verification: {
+      outcome: "RUNS",
+      mainClass: "Main",
+      expectedOutput: "[b, a]|[a, b]",
+    },
+  }),
+];

@@ -1,0 +1,239 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  engineType          = "client"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum QuestionKind {
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+}
+
+enum QuestionStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum RevisionStatus {
+  DRAFT
+  PUBLISHED
+  SUPERSEDED
+}
+
+enum ContentEntityType {
+  CERTIFICATION
+  TOPIC
+  QUESTION
+}
+
+enum ContentOperation {
+  UPSERT
+  DELETE
+}
+
+enum ReviewRating {
+  AGAIN
+  HARD
+  GOOD
+  EASY
+}
+
+enum ReviewCardState {
+  NEW
+  LEARNING
+  REVIEW
+  RELEARNING
+}
+
+model Certification {
+  id          String   @id @default(uuid()) @db.Uuid
+  slug        String   @unique @db.VarChar(80)
+  examCode    String   @unique @db.VarChar(32)
+  title       String   @db.VarChar(160)
+  javaVersion Int
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  topics    Topic[]
+  questions Question[]
+}
+
+model Topic {
+  id              String   @id @default(uuid()) @db.Uuid
+  certificationId String   @db.Uuid
+  slug            String   @db.VarChar(100)
+  title           String   @db.VarChar(160)
+  objectiveCode   String?  @db.VarChar(40)
+  description     String?
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  certification Certification @relation(fields: [certificationId], references: [id], onDelete: Cascade)
+  questions      Question[]
+
+  @@unique([certificationId, slug])
+  @@index([certificationId, sortOrder])
+}
+
+model Question {
+  id                  String         @id @default(uuid()) @db.Uuid
+  certificationId     String         @db.Uuid
+  topicId             String         @db.Uuid
+  slug                String         @db.VarChar(120)
+  status              QuestionStatus @default(DRAFT)
+  currentVersion      Int            @default(0)
+  publishedRevisionId String?        @unique @db.Uuid
+  createdAt           DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime       @updatedAt @db.Timestamptz(3)
+  archivedAt          DateTime?      @db.Timestamptz(3)
+
+  certification     Certification     @relation(fields: [certificationId], references: [id], onDelete: Restrict)
+  topic             Topic             @relation(fields: [topicId], references: [id], onDelete: Restrict)
+  revisions         QuestionRevision[] @relation("QuestionRevisions")
+  publishedRevision QuestionRevision?  @relation("PublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: SetNull)
+  reviewCards       ReviewCard[]
+  reviewEvents      ReviewEvent[]
+
+  @@unique([certificationId, slug])
+  @@index([certificationId, status, updatedAt])
+  @@index([topicId, status])
+}
+
+model QuestionRevision {
+  id             String         @id @default(uuid()) @db.Uuid
+  questionId     String         @db.Uuid
+  version        Int
+  status         RevisionStatus @default(DRAFT)
+  kind           QuestionKind
+  difficulty     Int
+  tags           String[]       @default([])
+  stem           Json
+  explanation    Json
+  referenceLinks Json?
+  contentHash    String?        @db.VarChar(64)
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+  publishedAt    DateTime?      @db.Timestamptz(3)
+
+  question    Question         @relation("QuestionRevisions", fields: [questionId], references: [id], onDelete: Cascade)
+  publishedFor Question?       @relation("PublishedRevision")
+  options     QuestionOption[]
+
+  @@unique([questionId, version])
+  @@index([questionId, status])
+}
+
+model QuestionOption {
+  id         String   @id @default(uuid()) @db.Uuid
+  revisionId String   @db.Uuid
+  key        String   @db.VarChar(8)
+  position   Int
+  content    Json
+  rationale  Json?
+  isCorrect  Boolean
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  revision QuestionRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+
+  @@unique([revisionId, key])
+  @@unique([revisionId, position])
+}
+
+model ContentChange {
+  cursor      BigInt            @id @default(autoincrement())
+  entityType ContentEntityType
+  entityId   String            @db.Uuid
+  operation  ContentOperation
+  payload    Json?
+  contentHash String?           @db.VarChar(64)
+  createdAt  DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@index([entityType, cursor])
+  @@index([createdAt])
+}
+
+model UserProfile {
+  id        String   @id @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  settings     StudySettings?
+  reviewCards  ReviewCard[]
+  reviewEvents ReviewEvent[]
+}
+
+model StudySettings {
+  id                     String   @id @default(uuid()) @db.Uuid
+  userId                 String   @unique @db.Uuid
+  desiredRetention       Float    @default(0.9)
+  learningStepsMinutes   Int[]    @default([1, 10])
+  relearningStepsMinutes Int[]    @default([10])
+  maximumIntervalDays    Int      @default(3650)
+  dailyNewLimit          Int      @default(10)
+  dailyReviewLimit       Int      @default(100)
+  algorithmVersion       String   @default("fsrs-6") @db.VarChar(40)
+  algorithmParameters    Json?
+  createdAt              DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime @updatedAt @db.Timestamptz(3)
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ReviewCard {
+  id             String          @id @default(uuid()) @db.Uuid
+  userId         String          @db.Uuid
+  questionId     String          @db.Uuid
+  dueAt          DateTime        @db.Timestamptz(3)
+  state          ReviewCardState @default(NEW)
+  scheduledDays  Int             @default(0)
+  stability      Float?
+  difficulty     Float?
+  elapsedDays    Int             @default(0)
+  step           Int?
+  repetitions    Int             @default(0)
+  lapses         Int             @default(0)
+  lastReviewedAt DateTime?       @db.Timestamptz(3)
+  schedulerState Json
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, questionId])
+  @@index([userId, dueAt])
+}
+
+model ReviewEvent {
+  sequence                BigInt       @id @default(autoincrement())
+  clientEventId           String       @unique @db.Uuid
+  userId                  String       @db.Uuid
+  questionId              String       @db.Uuid
+  questionContentVersion  Int
+  rating                  ReviewRating
+  wasCorrect              Boolean
+  selectedOptionIds       String[]     @default([])
+  reviewedAt              DateTime     @db.Timestamptz(3)
+  durationMs              Int?
+  previousSchedulerState  Json?
+  resultingSchedulerState Json
+  createdAt               DateTime     @default(now()) @db.Timestamptz(3)
+
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@index([userId, sequence])
+  @@index([userId, questionId, reviewedAt])
+}

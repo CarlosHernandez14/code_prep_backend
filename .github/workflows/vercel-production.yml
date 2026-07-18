@@ -1,0 +1,50 @@
+name: Deploy production to Vercel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeprep-api-production
+  cancel-in-progress: false
+
+jobs:
+  build-migrate-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+
+      - name: Pull production project settings
+        run: npx --yes vercel@56.3.1 pull --yes --environment=production --token="${{ secrets.VERCEL_TOKEN }}"
+
+      - name: Build the Vercel artifact
+        run: npx --yes vercel@56.3.1 build --prod --token="${{ secrets.VERCEL_TOKEN }}"
+
+      - name: Verify the Build Output artifact
+        run: npm run verify:vercel-output
+
+      - name: Apply production migrations once
+        run: npm run db:migrate:deploy
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+
+      - name: Deploy the verified prebuilt artifact
+        run: npx --yes vercel@56.3.1 deploy --prebuilt --prod --token="${{ secrets.VERCEL_TOKEN }}"
