@@ -58,22 +58,18 @@ After a linked `vercel build`, run `npm run verify:vercel-output`. It checks tha
 
 Vercel CLI writes the real artifact to `.vercel/output`; the CLI docs recommend pulling project settings before building locally. See [`vercel build`](https://vercel.com/docs/cli/build).
 
-## CI and production promotion
+## CI and Git-based deployment
 
-`.github/workflows/backend-ci.yml` runs the locked install and complete deployment gate on every push and pull request.
+`.github/workflows/backend-ci.yml` is only a repository quality gate. It runs the locked install and complete deployment checks on pushes and pull requests; it does not authenticate to or deploy through Vercel.
 
-`.github/workflows/vercel-production.yml` is a manual, serialized production path. Configure a protected GitHub `production` environment and these secrets:
+Vercel's native GitHub integration owns deployment:
 
-| Secret | Location | Purpose |
-| --- | --- | --- |
-| `VERCEL_TOKEN` | GitHub production environment | Authenticate the Vercel CLI |
-| `VERCEL_ORG_ID` | GitHub production environment | Select the Vercel team/account |
-| `VERCEL_PROJECT_ID` | GitHub production environment | Select the backend project |
-| `DIRECT_URL` | GitHub production environment | Session/direct URL used only for migrations |
+1. a push to a non-production branch creates a Preview deployment;
+2. a push or merge to the configured production branch creates a Production deployment;
+3. Vercel reads `vercel.json`, installs the locked dependencies, runs `npm run build:vercel`, and packages the native Express Function;
+4. the deployment URL and status are reported back to GitHub as Vercel checks.
 
-The production workflow pulls Vercel settings, builds the platform artifact, verifies it, applies migrations once, and deploys that exact prebuilt artifact. It never seeds production.
-
-Choose one owner for production deployment. If the manual workflow is used, keep Vercel Git integration for Preview deployments and prevent it from independently promoting the production branch before the serialized migration step.
+No `VERCEL_TOKEN`, `VERCEL_ORG_ID`, or `VERCEL_PROJECT_ID` GitHub secrets are needed for this standard Git integration. Vercel's Git integration uses its installed GitHub App rather than a repository deployment workflow.
 
 ## Vercel environment variables
 
@@ -83,19 +79,22 @@ Set these separately for Preview and Production in Vercel:
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | Supabase transaction-mode pooler used by request traffic |
 | `SUPABASE_URL` | Yes | Supabase Auth issuer and JWKS origin |
-| `ADMIN_API_KEY` | Yes | Server-only admin API key, at least 32 characters |
+| `ADMIN_API_KEY` | Yes | Independently generated server-only admin secret; use at least 32 random bytes |
 | `CORS_ORIGINS` | For Flutter web | Comma-separated browser origins; native Flutter has no browser CORS origin |
 | `LOG_LEVEL` | No | Structured logging threshold; defaults to `info` |
 | `LOG_PRETTY` | No | Keep false or unset on Vercel so logs remain searchable JSON |
+| `NODE_ENV` | Recommended | Set to `production` explicitly for Production deployments |
 
-Do not place `DIRECT_URL` in the running Vercel Function. Keep it in the protected migration workflow. The deployment gate checks the three required runtime variables without printing their values.
+Do not place `DIRECT_URL` in the running Vercel Function. Keep it only in a trusted local or CI migration environment. The deployment gate checks the three required runtime variables without printing their values.
+
+Generate a production admin key locally, for example with `openssl rand -hex 32`, and save it as a **Sensitive** Vercel environment variable. Use separate keys for Preview and Production. Never reuse a database password, Supabase anon key, service-role key, or JWT secret, and never embed this value in Flutter.
 
 ## Migration policy
 
 - Commit every `prisma/migrations/**` directory.
 - Create migrations against a development database.
 - Use expand/contract migrations so the currently serving version remains compatible while a migration is applied.
-- Run `npm run db:migrate:deploy` once in the serialized production workflow.
+- Run `npm run db:migrate:deploy` once from a trusted migration environment, using `DIRECT_URL`, before deploying code that requires the new schema.
 - Never run migrations or the seed from every Vercel Function build; builds can overlap.
 - Prefer an isolated Supabase project or branch for Preview deployments.
 
@@ -121,16 +120,15 @@ npm ci --include=dev
 npm run build:vercel
 ```
 
-After linking the backend Vercel project, build and inspect a Preview artifact:
+After linking the backend Vercel project, you can optionally build and inspect the same Preview artifact locally:
 
 ```bash
 npm_config_cache=/tmp/codeprep-npm-cache npx --yes vercel@56.3.1 pull --yes --environment=preview
 npm_config_cache=/tmp/codeprep-npm-cache npx --yes vercel@56.3.1 build
 npm run verify:vercel-output
-npm_config_cache=/tmp/codeprep-npm-cache npx --yes vercel@56.3.1 deploy --prebuilt
 ```
 
-Smoke-test the resulting Preview URL:
+Push the branch and smoke-test the Preview URL created by Vercel's Git integration:
 
 - `GET /`
 - `GET /health/live`
