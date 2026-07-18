@@ -5,8 +5,10 @@ import { join, resolve } from "node:path";
 import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
 
-import handler, { app } from "../src/index.ts";
+import { detectVercelExpressEntrypoint } from "../scripts/lib/vercel-express-entrypoint.ts";
 import { verifyVercelOutput } from "../scripts/lib/vercel-output.ts";
+import handler, { app } from "../src/app.ts";
+import indexHandler, { app as indexApp } from "../src/index.ts";
 
 const temporaryDirectories: string[] = [];
 
@@ -20,7 +22,7 @@ async function createSyntheticOutput(options: { includeEnvironmentFile?: boolean
   const root = await mkdtemp(join(tmpdir(), "codeprep-vercel-output-"));
   temporaryDirectories.push(root);
   const output = join(root, ".vercel", "output");
-  const functionDirectory = join(output, "functions", "src", "index.func");
+  const functionDirectory = join(output, "functions", "src", "app.func");
   await mkdir(functionDirectory, { recursive: true });
   await writeFile(join(output, "config.json"), JSON.stringify({ version: 3 }));
   await writeFile(
@@ -54,7 +56,7 @@ describe("Vercel configuration contract", () => {
       devCommand: "npm run dev",
       fluid: true,
       regions: ["iad1"],
-      functions: { "src/index.ts": { maxDuration: 60 } },
+      functions: { "src/app.ts": { maxDuration: 60 } },
     });
     expect(config).not.toHaveProperty("builds");
     expect(config).not.toHaveProperty("routes");
@@ -62,8 +64,12 @@ describe("Vercel configuration contract", () => {
     expect(config).not.toHaveProperty("outputDirectory");
   });
 
-  it("default-exports the same Express app exercised by the API", async () => {
+  it("makes Vercel's detected entrypoint the canonical default-exported app", async () => {
+    const projectRoot = resolve(import.meta.dirname, "..");
+    await expect(detectVercelExpressEntrypoint(projectRoot)).resolves.toBe("src/app.ts");
     expect(handler).toBe(app);
+    expect(indexHandler).toBe(handler);
+    expect(indexApp).toBe(app);
     const response = await request(handler).get("/health/live").expect(200);
     expect(response.body).toEqual({ data: { status: "ok", service: "codeprep-api" } });
   });

@@ -1,6 +1,10 @@
 import { once } from "node:events";
 import { IncomingMessage, Server, ServerResponse } from "node:http";
+import { join, resolve } from "node:path";
 import { Duplex } from "node:stream";
+import { pathToFileURL } from "node:url";
+
+import { detectVercelExpressEntrypoint } from "./lib/vercel-express-entrypoint.ts";
 
 process.env.NODE_ENV ??= "test";
 process.env.LOG_LEVEL ??= "silent";
@@ -14,9 +18,17 @@ interface SmokeResult {
   body: unknown;
 }
 
-async function loadVercelHandler(): Promise<{ handler: ExpressHandler; listenerCalled: boolean }> {
+interface LoadedVercelHandler {
+  entrypoint: string;
+  handler: ExpressHandler;
+  listenerCalled: boolean;
+}
+
+async function loadVercelHandler(): Promise<LoadedVercelHandler> {
   const serverPrototype = Server.prototype as unknown as { listen: ListenMethod };
   const originalListen = serverPrototype.listen;
+  const projectRoot = resolve(import.meta.dirname, "..");
+  const entrypoint = await detectVercelExpressEntrypoint(projectRoot);
   let listenerCalled = false;
   let loadedModule: unknown;
 
@@ -26,24 +38,24 @@ async function loadVercelHandler(): Promise<{ handler: ExpressHandler; listenerC
   };
 
   try {
-    loadedModule = await import("../src/index.ts");
+    loadedModule = await import(pathToFileURL(join(projectRoot, entrypoint)).href);
   } finally {
     serverPrototype.listen = originalListen;
   }
 
   if (typeof loadedModule !== "object" || loadedModule === null) {
-    throw new Error("src/index.ts did not export a module object");
+    throw new Error(`${entrypoint} did not export a module object`);
   }
 
   const moduleRecord = loadedModule as Record<string, unknown>;
   if (typeof moduleRecord.default !== "function") {
-    throw new Error("src/index.ts must default-export the Express application");
+    throw new Error(`${entrypoint} must default-export the Express application`);
   }
-  if (moduleRecord.default !== moduleRecord.app) {
+  if ("app" in moduleRecord && moduleRecord.default !== moduleRecord.app) {
     throw new Error("The default Vercel handler and named app export must reference the same app");
   }
 
-  return { handler: moduleRecord.default as ExpressHandler, listenerCalled };
+  return { entrypoint, handler: moduleRecord.default as ExpressHandler, listenerCalled };
 }
 
 async function invokeInMemory(handler: ExpressHandler): Promise<SmokeResult> {
@@ -92,12 +104,12 @@ async function invokeInMemory(handler: ExpressHandler): Promise<SmokeResult> {
   };
 }
 
-const { handler, listenerCalled } = await loadVercelHandler();
+const { entrypoint, handler, listenerCalled } = await loadVercelHandler();
 const { databasePool } = await import("../src/infrastructure/database/prisma.ts");
 
 try {
   if (listenerCalled) {
-    throw new Error("Importing src/index.ts attempted to open a network listener");
+    throw new Error(`Importing ${entrypoint} attempted to open a network listener`);
   }
 
   const result = await invokeInMemory(handler);
@@ -111,7 +123,7 @@ try {
   }
 
   process.stdout.write(
-    `[vercel-handler] Default export passed without a listener: ${JSON.stringify(result)}\n`,
+    `[vercel-handler] ${entrypoint} default export passed without a listener: ${JSON.stringify(result)}\n`,
   );
 } finally {
   await databasePool.end();

@@ -66,3 +66,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   return app;
 }
+
+export const app = createApp();
+
+export default app;

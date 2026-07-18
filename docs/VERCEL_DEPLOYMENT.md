@@ -5,12 +5,12 @@
 - Repository root: the backend directory itself. Set the Vercel **Root Directory** to `.` when this repository is connected directly. Use `backend` only if it later becomes part of a parent monorepo.
 - Runtime: Express 5.2, TypeScript ESM, Node.js 22.
 - Persistence: Prisma 7.8, PostgreSQL, and the Supabase transaction-mode pooler.
-- Deployment shape: one native Vercel Express Function discovered from `src/index.ts`.
+- Deployment shape: one native Vercel Express Function discovered from `src/app.ts`.
 - Local-only listener: `src/main.ts` owns `app.listen()` and is not the Vercel entrypoint.
 
 ## Chosen deployment strategy
 
-Vercel's native Express support recognizes `src/index.ts` and its default export. The platform turns that application into one Node.js Function, so no `api/` shim, catch-all rewrite, legacy `builds` entry, or custom bundler is required. See [Express on Vercel](https://vercel.com/docs/frameworks/backend/express).
+Vercel's native Express support recognizes `src/app.ts` because that file imports Express and default-exports the fully configured application. `src/index.ts` is only a compatibility re-export for local code. The platform turns the canonical application into one Node.js Function, so no `api/` shim, catch-all rewrite, legacy `builds` entry, or custom bundler is required. See [Express on Vercel](https://vercel.com/docs/frameworks/backend/express).
 
 The project deliberately does not generate a decorative `dist/` directory for Vercel. The build hook is a fail-fast deployment gate; Vercel's framework builder creates the real deployment artifact in `.vercel/output`. This avoids a second module-resolution path around Prisma's generated client, its dynamically loaded PostgreSQL query compiler, and Pino's runtime files.
 
@@ -27,7 +27,7 @@ The checked-in `vercel.json` is intentionally explicit and modern:
 - development command: `npm run dev`;
 - Fluid Compute: enabled;
 - primary region: `iad1`, close to the Supabase US-East pooler;
-- Function source: `src/index.ts` with a 60-second request ceiling.
+- Function source: `src/app.ts` with a 60-second request ceiling.
 
 It contains no `builds`, `routes`, `rewrites`, `outputDirectory`, runtime override, memory override, or broad `includeFiles`. Vercel documents `builds` as legacy and uses source globs under `functions` for Function-specific settings. See [static project configuration](https://vercel.com/docs/project-configuration/vercel-json).
 
@@ -42,7 +42,7 @@ Do not add Prisma `includeFiles` preemptively. The output verifier will fail if 
 3. run strict TypeScript validation;
 4. run ESLint with zero warnings;
 5. run deploy-safe backend tests;
-6. import the exact default handler while network listeners are forbidden and exercise `/health/live` entirely in memory.
+6. reproduce Vercel's Express entrypoint discovery, import that exact default handler while network listeners are forbidden, and exercise `/health/live` entirely in memory.
 
 The deploy-safe test set excludes `tests/flutter-seed-export.test.ts`. That contract reads the sibling Flutter repository, which is intentionally unavailable in a standalone backend clone. Use `npm run test:workspace` or `npm run seed:check-flutter` only in the parent workspace where both projects exist.
 
