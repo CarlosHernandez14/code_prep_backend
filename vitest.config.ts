@@ -5,6 +5,7 @@ export default defineConfig({
     environment: "node",
     globals: true,
     include: ["tests/**/*.test.ts"],
+    setupFiles: ["tests/setup-env.ts"],
     coverage: {
       reporter: ["text", "json-summary"],
     },

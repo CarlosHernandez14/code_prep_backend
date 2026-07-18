@@ -4,7 +4,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["node_modules/**", "src/generated/**", ".vercel/**", "coverage/**", "eslint.config.js"],
+    ignores: [
+      "node_modules/**",
+      "src/generated/**",
+      "dist/**",
+      ".vercel/**",
+      "coverage/**",
+      "eslint.config.js",
+    ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,

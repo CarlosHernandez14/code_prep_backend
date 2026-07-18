@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { detectVercelExpressEntrypoint } from "../scripts/lib/vercel-express-entrypoint.ts";
 import { verifyVercelOutput } from "../scripts/lib/vercel-output.ts";
 import handler, { app } from "../src/app.ts";
 import indexHandler, { app as indexApp } from "../src/index.ts";
@@ -22,7 +21,7 @@ async function createSyntheticOutput(options: { includeEnvironmentFile?: boolean
   const root = await mkdtemp(join(tmpdir(), "codeprep-vercel-output-"));
   temporaryDirectories.push(root);
   const output = join(root, ".vercel", "output");
-  const functionDirectory = join(output, "functions", "src", "app.func");
+  const functionDirectory = join(output, "functions", "index.func");
   await mkdir(functionDirectory, { recursive: true });
   await writeFile(join(output, "config.json"), JSON.stringify({ version: 3 }));
   await writeFile(
@@ -56,7 +55,13 @@ describe("Vercel configuration contract", () => {
       devCommand: "npm run dev",
       fluid: true,
       regions: ["iad1"],
-      functions: { "src/app.ts": { maxDuration: 60 } },
+      functions: {
+        "index.js": {
+          includeFiles:
+            "{dist/**,node_modules/@prisma/client/runtime/query_compiler_fast_bg.postgresql.mjs,node_modules/@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs}",
+          maxDuration: 60,
+        },
+      },
     });
     expect(config).not.toHaveProperty("builds");
     expect(config).not.toHaveProperty("routes");
@@ -64,9 +69,12 @@ describe("Vercel configuration contract", () => {
     expect(config).not.toHaveProperty("outputDirectory");
   });
 
-  it("makes Vercel's detected entrypoint the canonical default-exported app", async () => {
+  it("uses an unambiguous root handler backed by the compiled app", async () => {
     const projectRoot = resolve(import.meta.dirname, "..");
-    await expect(detectVercelExpressEntrypoint(projectRoot)).resolves.toBe("src/app.ts");
+    const entrypoint = await readFile(join(projectRoot, "index.js"), "utf8");
+    expect(entrypoint).toContain('import "express"');
+    expect(entrypoint).toContain('from "./dist/app.js"');
+    expect(entrypoint).toContain("export default app");
     expect(handler).toBe(app);
     expect(indexHandler).toBe(handler);
     expect(indexApp).toBe(app);
@@ -94,5 +102,12 @@ describe("Vercel Build Output verification", () => {
     await expect(verifyVercelOutput(output)).rejects.toThrow(
       "Environment files must not be packaged",
     );
+  });
+
+  it("enforces headroom below Vercel's uncompressed Function limit", async () => {
+    const output = await createSyntheticOutput();
+    await expect(
+      verifyVercelOutput(output, { uncompressedBudgetBytes: 1 }),
+    ).rejects.toThrow("Uncompressed Function size");
   });
 });

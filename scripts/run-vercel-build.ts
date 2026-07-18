@@ -11,7 +11,9 @@ const stages: BuildStage[] = [
   { label: "Strict TypeScript validation", script: "typecheck" },
   { label: "ESLint", script: "lint" },
   { label: "Deploy-safe backend tests", script: "test:deploy" },
-  { label: "Vercel handler smoke test", script: "verify:vercel-handler" },
+  { label: "Compiled production artifact", script: "build" },
+  { label: "Production artifact contract", script: "verify:artifact" },
+  { label: "Built Vercel handler smoke test", script: "smoke:artifact" },
 ];
 
 const npmExecutable = process.platform === "win32" ? "npm.cmd" : "npm";

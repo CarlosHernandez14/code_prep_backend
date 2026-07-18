@@ -7,7 +7,8 @@
   "fluid": true,
   "regions": ["iad1"],
   "functions": {
-    "src/app.ts": {
+    "index.js": {
+      "includeFiles": "{dist/**,node_modules/@prisma/client/runtime/query_compiler_fast_bg.postgresql.mjs,node_modules/@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs}",
       "maxDuration": 60
     }
   }

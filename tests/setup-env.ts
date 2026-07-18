@@ -1,0 +1,10 @@
+process.env.NODE_ENV = "test";
+process.env.PORT = "3000";
+process.env.DATABASE_URL = "postgresql://codeprep:codeprep@127.0.0.1:5432/codeprep_test";
+process.env.DIRECT_URL = process.env.DATABASE_URL;
+process.env.SUPABASE_URL = "https://codeprep-test.supabase.co";
+process.env.ADMIN_API_KEY = "test-only-admin-key-with-at-least-32-characters";
+process.env.CORS_ORIGINS = "http://localhost:8080";
+process.env.LOG_LEVEL = "info";
+process.env.LOG_PRETTY = "false";
+delete process.env.VERCEL;
